@@ -1,0 +1,67 @@
+namespace blood_hdwallet
+
+@derive(Copy)
+pub struct Child {
+    pub index: u32,
+    pub hardened: bool,
+}
+
+@derive(Copy)
+pub enum Error {
+    InvalidPath,
+    IndexOutOfRange,
+}
+
+// Strict absolute BIP32 derivation path parser. Does not derive keys.
+pub fn parse_path(path: str) -> Vec<Child> fails { Error } {
+    if path == "m" { return [] }
+    if !path.starts_with("m/") || path.len() > 2048 { fail .InvalidPath }
+    let parts = path.split("/")
+    if parts.len() > 256 { fail .InvalidPath }
+    let out: Vec<Child> = []
+    for i in 1..parts.len() {
+        let part = parts[i]
+        let n = part.len()
+        if n == 0 { fail .InvalidPath }
+        let hardened = part.byte(n - 1) == 39
+        let end = if hardened { n - 1 } else { n }
+        if end == 0 || end > 10 { fail .InvalidPath }
+        if end > 1 && part.byte(0) == 48 { fail .InvalidPath }
+        let value: u64 = 0
+        for j in 0..end {
+            let c = part.byte(j)
+            if c < 48 || c > 57 { fail .InvalidPath }
+            value = value * 10 + (c - 48).to_u64()
+        }
+        if value > 2147483647 { fail .IndexOutOfRange }
+        out.push(Child { index: value.to_u32(), hardened })
+    }
+    out
+}
+
+pub fn child_number(child: Child) -> u32 fails { Error } {
+    if child.index > 2147483647 { fail .IndexOutOfRange }
+    if child.hardened { return child.index + 2147483648 }
+    child.index
+}
+
+test "root and BIP44 path" {
+    assert parse_path("m")?.is_empty()
+    let p = parse_path("m/44'/13'/0'/0/7")?
+    assert p.len() == 5
+    assert child_number(p[0])? == 2147483692
+    assert p[1].index == 13
+    assert child_number(p[4])? == 7
+}
+test "boundary and hardened bit" {
+    assert child_number(parse_path("m/2147483647'")?[0])? == 4294967295
+    assert (try parse_path("m/2147483648")).is_err()
+}
+test "invalid paths rejected" {
+    for p in ["m/", "m//1", "M/1", "m/-1", "m/01", "m/1h", "m/'"] {
+        assert (try parse_path(p)).is_err()
+    }
+}
+test "reject forged child value" {
+    assert (try child_number(Child { index: 2147483648, hardened: false })).is_err()
+}
